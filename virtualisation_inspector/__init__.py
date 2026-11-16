@@ -1,0 +1,1 @@
+"""LinSpectacles Virtualisation Inspector implementation."""

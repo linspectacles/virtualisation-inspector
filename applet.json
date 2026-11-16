@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "linspectacles-virtualisation-inspector",
+  "name": "Virtualisation Inspector",
+  "version": "0.0.3",
+  "author": "brunonlinespace",
+  "editor": "brunonlinespace",
+  "publisher": "brunonlinespace",
+  "organization_id": "linspectacles",
+  "organization_url": "https://github.com/linspectacles/",
+  "repository": "https://github.com/linspectacles/virtualisation-inspector",
+  "entrypoint": "virtualisation_inspector/applet.py",
+  "factory": "create_applet",
+  "standalone": "standalone.py",
+  "description": "Read-only Linux virtualisation host, local libvirt connection, virtual machine, and current guest-environment inspector.",
+  "platforms": [
+    "linux"
+  ],
+  "read_only": true
+}

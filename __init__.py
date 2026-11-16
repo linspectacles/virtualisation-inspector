@@ -1,0 +1,1 @@
+from .virtualisation_inspector.applet import create_applet
