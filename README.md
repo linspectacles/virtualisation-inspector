@@ -2,9 +2,9 @@
 
 **Expose. Explore. Explain.**
 
-Virtualisation Inspector is a read-only Linux applet for reporting host virtualisation capabilities, local libvirt/QEMU connections, registered virtual machines, and evidence that the current Linux installation is itself a VM guest.
+Virtualisation Inspector is a read-only Linux inspector for host virtualisation capabilities, local libvirt/QEMU connections, registered virtual machines and evidence that the current Linux installation is a virtual machine guest.
 
-Current release: **0.0.3**
+Current release: **0.0.5**
 
 Repository: <https://github.com/linspectacles/virtualisation-inspector>
 
@@ -20,50 +20,60 @@ Repository: <https://github.com/linspectacles/virtualisation-inspector>
 
 ## What Virtualisation Inspector is
 
-The applet provides four separate, searchable inventories. It reports only information actually exposed by a Linux or libvirt interface; a missing, restricted or unscanned source is not treated as an empty or negative result. This is an inspector, **not** a virtual-machine manager.
+Virtualisation Inspector answers a focused question: **what virtualisation support does this Linux system expose, which local libvirt-managed VMs can the current user inspect, and what evidence identifies the current system as a guest?**
+
+Its four inventories are independent. It distinguishes reported facts from unavailable, restricted, incomplete or contradictory evidence. It is not a virtual-machine manager.
 
 ## Highlights
 
-- **Host Capabilities** — CPU VMX/SVM flags, `/dev/kvm` character-device presence and current-user access, dynamically listed KVM modules, nested-virtualisation module parameters and the local `virsh` client.
-- **Connections** — explicit read-only queries of local `qemu:///session` and `qemu:///system` libvirt endpoints. Each endpoint reports its own access state, acquisition and number of domains.
-- **Virtual Machines** — registered libvirt/QEMU domains, reported runtime state, configured vCPUs and memory, persistent/autostart status and source connection. Configuration and runtime observations remain distinct.
-- **Guest Environment** — `systemd-detect-virt --vm`, readable DMI identification and the CPU hypervisor flag for the **current** Linux system; not a probe into other guests.
-- **Devices...** — selected VM's already acquired disk, network-interface, other-device and snapshot metadata. Opening the dialog does not make new hypervisor queries.
-- Refresh List for auto-acquired Host Capabilities; Scan / Scan Again for other inventories; search, sortable inventory, column visibility, synchronized Metadata Details and Options → Appearance / Sources / Export / About.
-- Export of acquired records to Plain Text (default), CSV, JSON or Markdown; optional full Metadata Details.
+- **Host Capabilities** — x86 VMX/SVM flags where applicable, host architecture, `/dev/kvm` presence and current-user access, loaded KVM modules, and reported nested-virtualisation parameters.
+- **Connections** — explicit read-only inspection of `qemu:///session` and `qemu:///system`, including access state, domain counts and acquisition completeness.
+- **Virtual Machines** — libvirt-managed domains with UUID, reported state, configured CPU/memory, persistence, autostart and source connection. Reported runtime state and XML configuration are labelled separately.
+- **Guest Environment** — current-system VM detection, readable DMI identity and the CPU hypervisor flag as supporting evidence.
+- **Devices...** — cached disk, network-interface, passthrough/other-device and snapshot information for the selected VM; opening it does not contact libvirt.
+- Explicit **Scan / Scan Again** for non-automatic inventories; search, sorting, persistent column visibility and synchronized Metadata Details.
+- Selectable inventory fields with mandatory acquisition/source provenance in Plain Text, CSV, JSON and Markdown exports.
 
 ## Data sources and acquisition
 
 - `/proc/cpuinfo`, `/proc/modules`, `/dev/kvm`, selected `/sys/module` parameters and readable `/sys/class/dmi/id` fields.
-- `systemd-detect-virt --vm` for the current system's VM detection.
-- Optional `virsh` executable with `--readonly` and fixed **local** libvirt connection URIs only. The applet invokes `list --all --uuid`, `dominfo`, `dumpxml`, `snapshot-list` and `snapshot-dumpxml` in an explicit, finite read-only scan.
+- `systemd-detect-virt --vm` for detection of the current system as a VM guest.
+- Optional `virsh --readonly` with fixed local `qemu:///session` and `qemu:///system` URIs; explicitly requested commands include `list --all --uuid`, `dominfo`, `dumpxml`, `snapshot-list` and `snapshot-dumpxml`.
 
-Host capabilities are read cheaply at launch. **No libvirt connection occurs until Scan is requested in Connections or Virtual Machines.** Switching views, selecting records and exporting do not connect. Libvirt scan operations run in a bounded worker so the UI remains responsive; they may take time on hosts with many domains. Connection failures are labelled separately rather than being translated into zero VMs.
+Host Capabilities is acquired at launch and can be refreshed manually. Other views begin **Not scanned**. Scanning Connections or Virtual Machines performs a bounded libvirt inspection, which can activate libvirt sockets or services; switching views, opening Devices... and exporting do not initiate new queries. Guest Environment detection runs only when requested.
 
-`virsh` may not be installed, libvirt may be unavailable, and access to `qemu:///system` may be denied by the host's socket or authentication policy. This applet never invokes `sudo`, `pkexec` or VM management functions. A connection attempt can itself cause socket/service activation by libvirt, so it occurs only on an explicit Scan / Scan Again action. No automatic authentication workflow is offered.
+Libvirt access depends on the host's local authentication and socket policy. An unavailable or inaccessible endpoint is not interpreted as an empty VM inventory. Acquisition limits, omitted records, conflicting identity reports, backend diagnostics and failures remain visible as partial or unavailable evidence. Device and snapshot detail inspection has finite safety limits, which are reported when reached.
 
-## Interface and shortcuts
+## Interface
 
-The applet uses the **Kernel Modules 1.0.7** LinSpectacles UI shell conventions: two-row toolbar, inventory/Metadata Details splitter, metadata font and colouring, horizontal/vertical layout, status surface, persistent per-view column hiding and Options tab order **Appearance → Sources → Export → About**. The **View** selector is on the top-right action row, before Devices... (when applicable), the acquisition button and Options...; the Search row contains no inventory selector.
+The applet follows the LinSpectacles inventory and **Metadata Details** pattern: the main table shows the acquired records, while selection, filtering and sorting keep the details pane synchronized with the visible inventory.
+
+The **View** selector is on the upper-right action row, followed by **Devices...** where applicable, the acquisition action (**Refresh List** for Host Capabilities or **Scan / Scan Again** elsewhere) and **Options...**. The Search row contains the search control, not the View selector.
+
+**Options...** includes **Appearance → Sources → Export → About**. Appearance controls the details-panel arrangement and visibility; Sources describes the read-only interfaces; Export selects optional fields while retaining mandatory source and acquisition information.
+
+## Read-only and scope boundaries
+
+Virtualisation Inspector does not start, stop, configure or delete VMs. It never requests administrator privileges, reads guest files or disk-image contents, opens a VM console, starts a background monitor or bypasses libvirt access checks.
+
+VMX/SVM flags do not establish usable hardware acceleration. For non-x86 systems, the inspector does not apply x86-specific flag checks; it reports generic KVM evidence and explicitly identifies the architecture-specific assessment it has not performed. Configured memory is not guest resident memory. A virtual disk source path does not prove that its file exists or is accessible. VM XML configuration is not identical to live guest state, and guest OS labels are not verification of the installed operating system.
+
+VirtualBox, unmanaged QEMU processes, remote libvirt connections, guest-agent queries, containers, VM administration, continual polling and privileged helpers are outside the present scope.
+
+## Useful keyboard shortcuts
 
 | Command | Shortcut |
 | --- | --- |
-| Show/hide Metadata Details | `F3` |
-| Horizontal/Vertical layout | `Ctrl+L` |
-| Refresh List (Host Capabilities) / Scan or Scan Again (other views) | `Shift+F5` |
-| Selected VM's Devices... | `F4` |
+| Show / hide Metadata Details | `F3` |
+| Toggle Horizontal / Vertical details | `Ctrl+L` |
+| Refresh List or Scan / Scan Again | `Shift+F5` |
+| Selected VM Devices... | `F4` |
 | Options... | `Ctrl+/` |
-| Host Capabilities / Connections / Virtual Machines / Guest Environment | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` |
-
-## Read-only and data interpretation
-
-CPU flags do not establish usable hypervisor acceleration. Configured memory is not guest resident memory; a configured virtual disk path does not establish that the disk image exists or is accessible. VM domain XML is parsed into selected normalized properties, not dumped wholesale. A guest operating-system label in configuration is not verification of the OS actually running. Libvirt credentials and hypervisor access permissions are not bypassed.
-
-VirtualBox, unmanaged QEMU processes, remote connections, guest agents, containers, VM lifecycle operations, image inspection, screen capture, continual polling and privileged helpers are **out of scope for 0.0.3**. Hardware Topology, Firmware Inspector, Kernel Modules and other specialist applets retain authority for their full subsystems.
+| Select Host Capabilities / Connections / Virtual Machines / Guest Environment | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` |
 
 ## Running from source
 
-Requires Linux, Python 3 and PyQt6. The local libvirt/QEMU VM inventories additionally require the optional libvirt `virsh` client and appropriate ordinary-user permissions. The Python `libvirt` bindings are **not** required.
+The supplied source runs on Linux with Python 3 and PyQt6. Local libvirt/QEMU VM inspection additionally needs the optional `virsh` client and an appropriately authorised local connection. Python libvirt bindings are not required.
 
 ```bash
 python3 -m venv .venv
@@ -72,11 +82,15 @@ python -m pip install PyQt6
 python3 linspectacles_virtualisation_inspector/standalone.py
 ```
 
+A missing tool or inaccessible data source is reported rather than silently replaced with inferred results. No RPM installation instructions are included in this README.
+
 ## LinSpectacles Hub
 
-This applet runs standalone or inside **[LinSpectacles Hub](https://github.com/linspectacles/linspectacles-hub)**, the optional workbench providing applet discovery, navigation and management. To add a portable package, use **Configuration... → Applets** in the Hub and choose the applet ZIP. No Hub imports are required by the applet.
+This applet can run independently or inside **[LinSpectacles Hub](https://github.com/linspectacles/linspectacles-hub)**, the optional workbench for discovering, opening and organising inspectors.
 
-## Source layout
+To install a user applet, open **Configuration... → Applets** in the Hub and add the applet ZIP. The applet does not require Hub imports to run standalone.
+
+## Source layout and LinSpectacles integration
 
 ```text
 linspectacles_virtualisation_inspector/
@@ -93,7 +107,15 @@ linspectacles_virtualisation_inspector/
     └── icon.png
 ```
 
-Settings use `QSettings("brunonlinespace", "Virtualisation Inspector")` to persist presentation state, not VM or secret data. Source collection belongs to this applet and does not require importing other LinSpectacles applets.
+`applet.json` provides the applet identity and integration metadata; `standalone.py` launches the same inspector independently.
+
+## Configuration
+
+The implemented `QSettings("brunonlinespace", "Virtualisation Inspector")` settings retain layout and per-view column preferences. They do not modify VM configuration or store hypervisor credentials.
+
+## Scope
+
+Virtualisation Inspector focuses on Linux virtualisation evidence and explicitly requested local libvirt domain metadata. Hardware, process, namespace and filesystem information outside that context is not silently collected or attributed to a VM.
 
 ## License
 
@@ -104,7 +126,10 @@ GNU General Public License v3.0 or later. See [`LICENSE`](LICENSE).
 - LinSpectacles organisation: <https://github.com/linspectacles/>
 - LinSpectacles Hub: <https://github.com/linspectacles/linspectacles-hub>
 - Repository: <https://github.com/linspectacles/virtualisation-inspector>
+- Issues: <https://github.com/linspectacles/virtualisation-inspector/issues>
 
 <p align="center">
-  <img src="virtualisation_inspector/icon.png" alt="Virtualisation Inspector icon" width="256">
+  <a href="https://github.com/linspectacles/virtualisation-inspector">
+    <img src="virtualisation_inspector/icon.png" alt="Virtualisation Inspector" width="256">
+  </a>
 </p>

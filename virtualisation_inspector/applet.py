@@ -6,7 +6,7 @@
 
 APPLET_ID = "linspectacles-virtualisation-inspector"
 APPLET_NAME = "Virtualisation Inspector"
-APPLET_VERSION = "0.0.3"
+APPLET_VERSION = "0.0.5"
 APPLET_AUTHOR = "brunonlinespace"
 APPLET_EDITOR = "brunonlinespace"
 
@@ -43,7 +43,7 @@ TOTAL_LABELS = {"Host Capabilities": "Total Capabilities", "Connections": "Total
                 "Virtual Machines": "Total Virtual Machines", "Guest Environment": "Total Guest Signals"}
 DEVICE_COLUMNS = {
     "Disks": [("target", "Target", 120), ("kind", "Device Type", 120), ("bus", "Bus", 80),
-              ("source", "Source", 300), ("format", "Format", 90), ("read_only", "Read-only", 90)],
+              ("source", "Source", 300), ("format", "Format", 90), ("read_only", "Configured Read-only", 155)],
     "Network Interfaces": [("interface", "Interface", 90), ("kind", "Type", 95), ("mac", "MAC", 160),
                            ("source", "Source Network/Bridge", 220), ("model", "Model", 105), ("target", "Target", 100)],
     "Other Devices": [("kind", "Kind", 110), ("model", "Model/Type", 160),
@@ -112,6 +112,8 @@ class VMDevicesDialog(QDialog):
                       f"Source: {record.get('connection', 'Not reported')} · "
                       f"Configuration: {record.get('config_kind', 'Not reported')}")
         note.setWordWrap(True)
+        if metadata_font is not None:
+            note.setFont(metadata_font)
         layout.addWidget(note)
         tabs = QTabWidget()
         devices = record.get("_devices") or {}
@@ -121,6 +123,8 @@ class VMDevicesDialog(QDialog):
             search = QLineEdit()
             search.setPlaceholderText(f"Filter {tab_name.lower()}...")
             search.setMaximumWidth(280)
+            if metadata_font is not None:
+                search.setFont(metadata_font)
             page_layout.addWidget(search)
             source_rows = devices.get(tab_name)
             available = source_rows is not None
@@ -131,6 +135,8 @@ class VMDevicesDialog(QDialog):
             table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
             table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
             table.setAlternatingRowColors(True)
+            if metadata_font is not None:
+                table.setFont(metadata_font)
             table.verticalHeader().setVisible(False)
             for index, (_key, _label, width) in enumerate(columns):
                 table.setColumnWidth(index, width)
@@ -138,6 +144,8 @@ class VMDevicesDialog(QDialog):
             table.horizontalHeader().setSectionResizeMode(len(columns) - 1, QHeaderView.ResizeMode.Stretch)
             page_layout.addWidget(table, 1)
             status = QLabel("")
+            if metadata_font is not None:
+                status.setFont(metadata_font)
             page_layout.addWidget(status)
 
             def update(query, *, src=source_rows, tbl=table, cols=columns, status_label=status, kind=tab_name, acquired=available):
@@ -147,12 +155,24 @@ class VMDevicesDialog(QDialog):
                 for ri, row in enumerate(rows):
                     for ci, (field, _display, _width) in enumerate(cols):
                         tbl.setItem(ri, ci, QTableWidgetItem(str(row.get(field, ""))))
-                msg = ((f"(Showing {len(rows)} of {len(src)} items)" if needle else f"{len(src)} reported item(s).")
+                count_info = (record.get("_device_counts") or {}).get(kind)
+                if kind == "Snapshots":
+                    count_info = record.get("_snapshot_listed_count")
+                count_note = (f"{len(src)} entries shown of {count_info} listed; "
+                              f"{record.get('_snapshot_detailed_count', 0)} successfully detailed"
+                              if kind == "Snapshots" and count_info is not None else
+                              f"{len(src)} shown of {count_info} reported" if count_info is not None and count_info > len(src) else
+                              f"{len(src)} reported item(s)")
+                msg = ((f"(Showing {len(rows)} of {len(src)} items) — {count_note}" if needle else count_note)
                        if acquired else "Unavailable — source inventory was not acquired.")
                 if kind == "Snapshots":
                     msg += "  " + record.get("_snapshot_status", "Not scanned")
-                elif not acquired:
-                    msg += "  " + record.get("_xml_status", "XML unavailable")
+                else:
+                    limit_notes = record.get("_device_limit_notes") or []
+                    if limit_notes:
+                        msg += "  Partial: " + "; ".join(limit_notes)
+                    if not acquired:
+                        msg += "  " + record.get("_xml_status", "XML unavailable")
                 status_label.setText(msg)
             search.textChanged.connect(update)
             update("")
@@ -165,7 +185,7 @@ class VMDevicesDialog(QDialog):
 
 
 class VirtualisationOptionsDialog(QDialog):
-    """Kernel Modules 1.0.7 Options page layout and metadata convention."""
+    """Standard LinSpectacles Options surface for this applet."""
 
     def __init__(self, owner):
         super().__init__(owner)
@@ -254,7 +274,7 @@ class VirtualisationOptionsDialog(QDialog):
         f.setBold(True)
         eh.setFont(f)
         el.addWidget(eh)
-        en = QLabel("Select fields from the current acquired view to include in the export. No refresh is performed.")
+        en = QLabel("Select optional inventory fields to export. Acquisition quality and source provenance are always included. No refresh is performed.")
         en.setWordWrap(True)
         el.addWidget(en)
         self.checks = []
@@ -355,8 +375,8 @@ class VirtualisationTab(BaseInspectorTab):
         self._host_column_visibility_callback = None
         super().__init__(TOTAL_LABELS[VIEWS[0]], COLUMNS[VIEWS[0]], VIEWS, parent)
         self.export_title = APPLET_NAME
-        # Hardware Topology's established layout: View selector on the main
-        # top-right row, before specialist/action buttons. Keep the inherited
+        # View selector belongs on the main top-right row, before specialist
+        # action buttons. Keep the inherited
         # controls and their state; only reposition them out of Search.
         self.view_label = self.category_label
         self.view_combo = self.category_dropdown
@@ -476,7 +496,7 @@ class VirtualisationTab(BaseInspectorTab):
             self._host_column_visibility_callback(list(ids))
 
     def apply_host_settings(self, settings=None, column_visibility_callback=None):
-        # Retain the Kernel Modules host font and theme hooks while using
+        # Retain the shared host font and theme hooks while using
         # independently persistent view-specific visibility settings.
         options = dict(settings or {})
         self._host_column_visibility_callback = column_visibility_callback
@@ -776,7 +796,8 @@ class VirtualisationTab(BaseInspectorTab):
                                     ("Notes", record.get("_notes"))))
         elif view == "Virtual Machines":
             devices = record.get("_devices") or {}
-            section("Virtual Machine", (("Name", record.get("name")), ("UUID", record.get("uuid")),
+            section("Virtual Machine", (("Name", record.get("name")), ("dominfo Name", record.get("dominfo_name")),
+                                        ("XML Name", record.get("xml_name")), ("UUID", record.get("uuid")),
                                         ("Hypervisor / Backend", "libvirt / QEMU"), ("Connection URI", record.get("connection")),
                                         ("Domain Type", record.get("domain_type")), ("Persistent", record.get("persistent")),
                                         ("Autostart", record.get("autostart"))))
@@ -800,10 +821,17 @@ class VirtualisationTab(BaseInspectorTab):
             nics = devices.get("Network Interfaces")
             other = devices.get("Other Devices")
             snaps = devices.get("Snapshots")
-            disk_count = len(disks) if disks is not None else "Unavailable"
-            nic_count = len(nics) if nics is not None else "Unavailable"
-            other_count = len(other) if other is not None else "Unavailable"
-            snap_count = len(snaps) if snaps is not None else "Unavailable"
+            source_counts = record.get("_device_counts") or {}
+            def counted(kind, values):
+                if values is None:
+                    return "Unavailable"
+                reported = source_counts.get(kind)
+                return (f"{len(values)} inspected of {reported} reported (Partial)"
+                        if reported is not None and reported > len(values) else len(values))
+            disk_count = counted("Disks", disks)
+            nic_count = counted("Network Interfaces", nics)
+            other_count = counted("Other Devices", other)
+            snap_count = record.get("_snapshot_listed_count") if snaps is not None else "Unavailable"
             disks = disks or []
             nics = nics or []
             other = other or []
@@ -815,12 +843,15 @@ class VirtualisationTab(BaseInspectorTab):
                                 ("MAC Addresses", ", ".join(n.get("mac", "") for n in nics if n.get("mac")))))
             section("Other Virtual Devices", (("Reported Other Devices", other_count),
                                              ("Graphics / Controllers / Passthrough", ", ".join(sorted({x.get("kind", "") for x in other}))),
-                                             ("Reported Snapshots", snap_count),
+                                             ("Listed Snapshots", snap_count),
+                                             ("Detailed Snapshot Records", record.get("_snapshot_detailed_count") if snaps is not None else "Unavailable"),
                                              ("Snapshot Query", record.get("_snapshot_status"))))
             section("Acquisition", (("Source", "libvirt domain status and reported domain XML"),
                                     ("Connection URI", record.get("connection")),
                                     ("Configuration Kind", record.get("config_kind")),
                                     ("XML Acquisition", record.get("_xml_status")),
+                                    ("Domain Acquisition", "Complete" if record.get("_essential_complete") else "Partial"),
+                                    ("Device Limits", "; ".join(record.get("_device_limit_notes") or [])),
                                     ("Acquired", record.get("acquired")),
                                     ("Availability Notes", record.get("_notes"))))
 
@@ -849,11 +880,19 @@ class VirtualisationTab(BaseInspectorTab):
             export_row = {field: record.get(field, "") for field, _name, _width, _align in selected_columns if field != "metadata_details"}
             if include_metadata:
                 export_row["metadata_details"] = self.metadata_details_for_export(record)
-            export_row["source_view"] = view
-            export_row["acquired"] = record.get("acquired", self._times[view])
+            export_row.update(collector.export_provenance(view, record, self._states[view]))
             export_rows.append(export_row)
         cols = list(selected_columns)
-        cols.extend([("source_view", "Source View", 130, "left"), ("acquired", "Acquired", 180, "left")])
+        provenance_labels = {"source_view": "Source View", "acquired": "Acquired",
+                             "acquisition_state": "Acquisition State", "acquisition_notes": "Acquisition Notes",
+                             "connection_uri": "Connection URI", "domain_uuid": "Domain UUID",
+                             "domain_acquisition": "Domain Acquisition", "configuration_source": "Configuration Source",
+                             "xml_acquisition": "XML Acquisition", "snapshot_acquisition": "Snapshot Acquisition",
+                             "device_limits": "Device Limits", "connection_completeness": "Connection Completeness",
+                             "observation_source": "Observation Source"}
+        for key in collector.export_provenance(view, rows[0], self._states[view]):
+            if key not in {field for field, *_ in cols}:
+                cols.append((key, provenance_labels[key], 220, "left"))
         path = export_records_dialog(dialog, APPLET_NAME, export_rows, columns=cols,
                                      sections={"View": view, "Snapshot acquired": self._times[view]})
         if path is not None:
@@ -863,10 +902,11 @@ class VirtualisationTab(BaseInspectorTab):
     def sources_text():
         return (
             "Host Capabilities\n"
-            "  /proc/cpuinfo — CPU VMX/SVM flags, not proof of usable acceleration.\n"
+            "  /proc/cpuinfo — x86 CPU VMX/SVM flags where applicable; not proof of usable acceleration.\n"
             "  /dev/kvm — character-device presence and effective-user R/W mode check; no KVM ioctl is attempted.\n"
             "  /proc/modules — loaded KVM modules, not built-in kernel capabilities.\n"
             "  /sys/module/kvm_{intel,amd}/parameters/nested — reported nesting configuration when exposed.\n"
+            "  platform.machine() — architecture context; non-x86 VMX/SVM checks are not applicable.\n"
             "  PATH / virsh — presence of a client executable, not evidence of running libvirt.\n\n"
             "Connections\n"
             "  Explicit Scan / Scan Again only; qemu:///session and qemu:///system are independent local endpoints.\n"

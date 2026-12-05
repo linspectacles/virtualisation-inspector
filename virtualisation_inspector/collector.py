@@ -12,6 +12,7 @@ stdin=DEVNULL and a bounded timeout. No VM disk or console is opened.
 
 from datetime import datetime
 import os
+import platform
 from pathlib import Path
 import re
 import shutil
@@ -54,7 +55,10 @@ def host_capabilities():
     acquired = timestamp()
     rows = []
     cpu_state, cpu_text = read_text("/proc/cpuinfo")
-    if cpu_state == "Observed":
+    architecture = platform.machine().lower()
+    rows.append(_record("Host architecture", "Reported", "platform.machine()",
+                        architecture or "Not reported", acquired))
+    if cpu_state == "Observed" and architecture in ("x86_64", "amd64", "i386", "i486", "i586", "i686"):
         flags = set()
         for line in cpu_text.splitlines():
             if line.startswith(("flags", "Features")) and ":" in line:
@@ -62,8 +66,12 @@ def host_capabilities():
         for flag, title in (("vmx", "Intel VMX CPU flag"), ("svm", "AMD SVM CPU flag")):
             rows.append(_record(title, "Reported" if flag in flags else "Not reported",
                                 "/proc/cpuinfo", f"CPU {flag} flag; presence alone does not prove KVM usability", acquired))
+    elif cpu_state == "Observed":
+        rows.append(_record("CPU virtualisation extensions", "Not assessed", "/proc/cpuinfo",
+                            f"x86 VMX/SVM flags do not apply to {architecture or 'this architecture'}; "
+                            "generic KVM evidence is reported separately; architecture-specific probing is not implemented", acquired))
     else:
-        rows.append(_record("CPU virtualisation flags", cpu_state, "/proc/cpuinfo",
+        rows.append(_record("CPU virtualisation extensions", cpu_state, "/proc/cpuinfo",
                             "CPU flag information cannot be established", acquired))
 
     node = Path("/dev/kvm")
@@ -85,13 +93,20 @@ def host_capabilities():
     modules_state, modules_text = read_text("/proc/modules")
     if modules_state == "Observed":
         loaded = {line.split()[0] for line in modules_text.splitlines() if line.split()}
-        for name in ("kvm", "kvm_intel", "kvm_amd"):
+        module_names = (("kvm", "kvm_intel", "kvm_amd") if architecture in
+                        ("x86_64", "amd64", "i386", "i486", "i586", "i686") else ("kvm",))
+        for name in module_names:
             rows.append(_record(f"Loaded module: {name}", "Loaded" if name in loaded else "Not listed",
                                 "/proc/modules", "Only dynamically listed modules; built-in support may not appear", acquired))
     else:
         rows.append(_record("KVM modules", modules_state, "/proc/modules", "Module inventory not readable", acquired))
 
-    for name in ("kvm_intel", "kvm_amd"):
+    nested_modules = (("kvm_intel", "kvm_amd") if architecture in
+                      ("x86_64", "amd64", "i386", "i486", "i586", "i686") else ())
+    if not nested_modules:
+        rows.append(_record("Nested virtualisation", "Not assessed", "Architecture-specific KVM interface",
+                            "The x86 kvm_intel/kvm_amd nested parameters do not apply; no alternate nested-guest probe is performed", acquired))
+    for name in nested_modules:
         path = f"/sys/module/{name}/parameters/nested"
         state, value = read_text(path)
         if state == "Observed":
@@ -148,7 +163,7 @@ def _run_command(args, timeout=5, *, no_vm_negative=False):
     if no_vm_negative and p.returncode == 1 and out.strip().lower() == "none" and not stderr:
         return False, out or "none", ""
     if p.returncode == 0:
-        return True, out, ""
+        return True, out, (stderr[:600] + "… [diagnostic abbreviated]" if len(stderr) > 600 else stderr)
     reason = stderr or out.strip() or "No diagnostic output"
     if len(reason) > 600:
         reason = reason[:600] + "… [diagnostic truncated]"
@@ -253,9 +268,15 @@ def _parse_domain_xml(xml_text):
     out["cpu_pinning_count"] = len(pins)
     devices = root.find("devices")
     out["balloon_device"] = ""
+    out["_device_counts"] = {"Disks": 0, "Network Interfaces": 0, "Other Devices": 0}
+    out["_device_limit_notes"] = []
     if devices is None:
         return out
-    for disk in devices.findall("disk")[:200]:
+    disks = devices.findall("disk")
+    out["_device_counts"]["Disks"] = len(disks)
+    if len(disks) > 200:
+        out["_device_limit_notes"].append(f"Disks: first 200 of {len(disks)} (limit)")
+    for disk in disks[:200]:
         target = disk.find("target")
         source = disk.find("source")
         driver = disk.find("driver")
@@ -263,7 +284,11 @@ def _parse_domain_xml(xml_text):
                "bus": _attr(target, "bus"), "source": _attr(source, "file", "dev", "name", "volume", "dir"),
                "format": _attr(driver, "type"), "read_only": "Yes" if disk.find("readonly") is not None else "No"}
         out["_devices"]["Disks"].append(row)
-    for idx, nic in enumerate(devices.findall("interface")[:200], 1):
+    nics = devices.findall("interface")
+    out["_device_counts"]["Network Interfaces"] = len(nics)
+    if len(nics) > 200:
+        out["_device_limit_notes"].append(f"Network Interfaces: first 200 of {len(nics)} (limit)")
+    for idx, nic in enumerate(nics[:200], 1):
         source = nic.find("source")
         model = nic.find("model")
         mac = nic.find("mac")
@@ -273,7 +298,11 @@ def _parse_domain_xml(xml_text):
             "source": _attr(source, "network", "bridge", "dev", "address"),
             "model": _attr(model, "type"), "target": _attr(target, "dev")})
     for tag in ("hostdev", "controller", "video", "graphics", "console", "serial", "memballoon", "filesystem", "tpm", "rng"):
-        for node in devices.findall(tag)[:50]:
+        tagged = devices.findall(tag)
+        out["_device_counts"]["Other Devices"] += len(tagged)
+        if len(tagged) > 50:
+            out["_device_limit_notes"].append(f"Other Devices ({tag}): first 50 of {len(tagged)} (limit)")
+        for node in tagged[:50]:
             target = node.find("target")
             source = node.find("source")
             model = node.find("model")
@@ -292,6 +321,15 @@ def _parse_domain_xml(xml_text):
                             source_name = f"{domain:04x}:{bus:02x}:{slot:02x}.{function:x}"
                     except (TypeError, ValueError):
                         pass
+            if tag == "hostdev" and _attr(node, "type") == "usb" and source is not None:
+                vendor = _attr(source.find("vendor"), "id")
+                product = _attr(source.find("product"), "id")
+                address = source.find("address")
+                bus = _attr(address, "bus")
+                device = _attr(address, "device")
+                ids = f"USB vendor={vendor}, product={product}" if vendor or product else "USB"
+                location = ", ".join(f"{key}={val}" for key, val in (("bus", bus), ("device", device)) if val)
+                source_name = "; ".join(x for x in (ids, location) if x)
             item = {"kind": tag, "model": _attr(node, "model", "type") or _attr(model, "type"),
                     "source": source_name, "detail": _attr(node, "managed", "type", "index")}
             out["_devices"]["Other Devices"].append(item)
@@ -316,17 +354,20 @@ def _parse_snapshot_xml(xml_text):
 
 
 def _domain_snapshot(uri, domain_uuid, cancel, deadline):
-    """Return (rows | None, status), never [] for an unobserved source."""
+    """Return (rows | None, status, listed_count | None, detailed_count); never invent zero."""
     if cancel.is_set():
-        return None, "Cancelled"
+        return None, "Cancelled", None, 0
     if time.monotonic() >= deadline:
-        return None, "Not scanned (scan time budget reached)"
+        return None, "Not scanned (scan time budget reached)", None, 0
     ok, stdout, err = _virsh_bounded(uri, "snapshot-list", domain_uuid, "--name", deadline=deadline)
     if not ok:
-        return None, f"Unavailable: {err or 'snapshot metadata not returned'}"
+        return None, f"Unavailable: {err or 'snapshot metadata not returned'}", None, 0
     names = [name.strip() for name in stdout.splitlines() if name.strip()]
     rows = []
     reasons = []
+    detailed = 0
+    if err:
+        reasons.append("snapshot-list diagnostic: " + err)
     if len(names) > MAX_SNAPSHOTS:
         reasons.append(f"first {MAX_SNAPSHOTS} of {len(names)} snapshots (cap)")
     for name in names[:MAX_SNAPSHOTS]:
@@ -343,6 +384,9 @@ def _domain_snapshot(uri, domain_uuid, cancel, deadline):
                 if not snapshot.get("name") or snapshot["name"] != name:
                     raise ValueError("snapshot name missing or mismatched")
                 rows.append(snapshot)
+                detailed += 1
+                if detail:
+                    reasons.append(f"snapshot {name} diagnostic: {detail}")
             except (ET.ParseError, ValueError) as exc:
                 rows.append({"name": name, "state": "Error", "parent": "", "created": ""})
                 reasons.append(f"snapshot {name}: invalid XML ({exc})")
@@ -352,7 +396,7 @@ def _domain_snapshot(uri, domain_uuid, cancel, deadline):
         if time.monotonic() >= deadline:
             reasons.append("scan time budget reached")
             break
-    return rows, "Partial: " + "; ".join(dict.fromkeys(reasons)) if reasons else "Successfully queried"
+    return rows, "Partial: " + "; ".join(dict.fromkeys(reasons)) if reasons else "Successfully queried", len(names), detailed
 
 def _domain_record(uri, domain_uuid, acquired, cancel, deadline):
     """Collect independently verifiable domain info, XML and snapshots."""
@@ -363,8 +407,19 @@ def _domain_record(uri, domain_uuid, acquired, cancel, deadline):
     info = _info(info_text) if ok_info else {}
     if not ok_info:
         notes.append("dominfo: " + (info_err or "not available"))
-    elif not info.get("state") or not info.get("name"):
-        notes.append("dominfo: required identity/runtime fields not reported")
+    elif info_err:
+        notes.append("dominfo diagnostic: " + info_err)
+    if ok_info:
+        reported_uuid = info.get("uuid", "").strip()
+        if reported_uuid:
+            try:
+                same_identity = str(uuidlib.UUID(reported_uuid)) == str(uuidlib.UUID(domain_uuid))
+            except ValueError:
+                same_identity = False
+            if not same_identity:
+                notes.append(f"dominfo UUID {reported_uuid!r} conflicts with requested domain UUID {domain_uuid}")
+        if not info.get("state") or not info.get("name"):
+            notes.append("dominfo: required identity/runtime fields not reported")
     if cancel.is_set():
         return None
     parsed = None
@@ -391,6 +446,8 @@ def _domain_record(uri, domain_uuid, acquired, cancel, deadline):
             xml_errs.append(f"{kind}: {exc}")
             continue
         parsed = candidate
+        if xml_err:
+            xml_errs.append(f"{kind} diagnostic: {xml_err}")
         xml_kind = kind
         if kind == "Reported domain XML":
             state = (info.get("state") or "").lower()
@@ -410,19 +467,34 @@ def _domain_record(uri, domain_uuid, acquired, cancel, deadline):
             missing.append("vCPU count")
         if parsed.get("maximum_memory_bytes") is None or parsed["maximum_memory_bytes"] <= 0:
             missing.append("memory")
+        if parsed.get("_device_limit_notes"):
+            missing.extend(parsed["_device_limit_notes"])
         if missing:
-            xml_status = "Partial: essential fields missing (" + ", ".join(missing) + ")"
+            xml_status = "Partial: " + "; ".join(missing)
             notes.append("XML: " + xml_status)
+        dominfo_name = info.get("name", "").strip()
+        xml_name = parsed.get("name", "").strip()
+        if dominfo_name and xml_name and dominfo_name != xml_name:
+            notes.append(f"Identity mismatch: dominfo name {dominfo_name!r} differs from XML name {xml_name!r}")
+            if time.monotonic() < deadline:
+                re_ok, re_text, re_err = _virsh_bounded(uri, "dominfo", domain_uuid, deadline=deadline)
+                if re_ok:
+                    notes.append("Identity recheck: " + ("name now matches XML (changed during scan)" if _info(re_text).get("name", "").strip() == xml_name else "name remains inconsistent"))
+                else:
+                    notes.append("Identity recheck unavailable: " + re_err)
+            xml_status = "Partial: inconsistent VM names" if xml_status == "Acquired" else xml_status + "; inconsistent VM names"
         if xml_errs:
-            notes.append("XML fallback: " + "; ".join(xml_errs))
+            if xml_status == "Acquired":
+                xml_status = "Partial: source diagnostics or fallback were required"
+            notes.append("XML diagnostics / fallback: " + "; ".join(xml_errs))
     if cancel.is_set():
         return None
     # Snapshot query is independent, but unknown counts must not become zero.
-    snaps, snap_note = _domain_snapshot(uri, domain_uuid, cancel, deadline)
+    snaps, snap_note, snap_listed, snap_detailed = _domain_snapshot(uri, domain_uuid, cancel, deadline)
     if snap_note != "Successfully queried":
         notes.append("Snapshots: " + snap_note)
     data = parsed or {}
-    xml_usable = parsed is not None and xml_status == "Acquired"
+    xml_usable = parsed is not None
     devices = ({k: list(v) for k, v in data["_devices"].items()} if xml_usable else
                {"Disks": None, "Network Interfaces": None, "Other Devices": None, "Snapshots": None})
     devices["Snapshots"] = snaps
@@ -433,12 +505,16 @@ def _domain_record(uri, domain_uuid, acquired, cancel, deadline):
     maximum_memory = data.get("maximum_memory_bytes")
     memory_bytes = config_mem if config_mem is not None else maximum_memory
     snap_complete = snap_note == "Successfully queried"
-    essential_complete = bool(ok_info and info.get("state") and info.get("name")
-                              and xml_usable and snap_complete and time.monotonic() < deadline)
+    essential_complete = bool(ok_info and not info_err and info.get("state") and info.get("name")
+                              and not any("dominfo UUID" in note for note in notes)
+                              and xml_status == "Acquired" and not xml_errs
+                              and snap_complete and time.monotonic() < deadline)
     if time.monotonic() >= deadline:
         notes.append("Scan time budget reached")
     row = {
-        "name": data.get("name") or info.get("name") or domain_uuid,
+        "name": info.get("name") or data.get("name") or domain_uuid,
+        "dominfo_name": info.get("name") or "",
+        "xml_name": data.get("name") or "",
         "state": info.get("state") or "Not reported",
         "vcpus": vcpus if vcpus is not None else "Not reported",
         "memory": _pretty_bytes(memory_bytes),
@@ -465,6 +541,10 @@ def _domain_record(uri, domain_uuid, acquired, cancel, deadline):
         "cpu_pinning_count": data.get("cpu_pinning_count") or 0,
         "balloon_device": data.get("balloon_device") or "",
         "_devices": devices,
+        "_device_counts": data.get("_device_counts") if parsed is not None else None,
+        "_device_limit_notes": data.get("_device_limit_notes", []),
+        "_snapshot_listed_count": snap_listed,
+        "_snapshot_detailed_count": snap_detailed,
         "_notes": "; ".join(dict.fromkeys(notes)),
         "_snapshot_status": snap_note,
         "_essential_complete": essential_complete,
@@ -499,12 +579,19 @@ def scan_connections(cancel):
             continue
         ids = []
         malformed = []
+        seen = set()
+        duplicates = 0
         for value in stdout.splitlines():
             value = value.strip()
             if not value:
                 continue
             try:
-                ids.append(str(uuidlib.UUID(value)))
+                canonical = str(uuidlib.UUID(value))
+                if canonical in seen:
+                    duplicates += 1
+                else:
+                    seen.add(canonical)
+                    ids.append(canonical)
             except ValueError:
                 malformed.append(value)
         if malformed:
@@ -514,6 +601,10 @@ def scan_connections(cancel):
         row["access"] = "Accessible (read-only)"
         row["domains"] = len(ids)
         reasons = []
+        if err:
+            reasons.append("domain-list diagnostic: " + err)
+        if duplicates:
+            reasons.append(f"{duplicates} duplicate domain UUID entry/entries (deduplicated)")
         if len(ids) > MAX_DOMAINS:
             reasons.append(f"first {MAX_DOMAINS} of {len(ids)} domains (cap)")
         completed = 0
@@ -538,7 +629,7 @@ def scan_connections(cancel):
         if reasons:
             row["access"] = "Partial (read-only)"
             row["_completeness"] = "Partial: " + "; ".join(dict.fromkeys(reasons))
-            row["_notes"] = "Some information was not acquired; inspect each VM's Acquisition metadata."
+            row["_notes"] = "; ".join(dict.fromkeys(reasons))
         else:
             row["_completeness"] = "Complete"
         connections.append(row)
@@ -559,8 +650,10 @@ def guest_environment():
             rows.append(_record("VM detection", "Error", "systemd-detect-virt --vm",
                                 "Successful detection exit but no valid hypervisor identifier was returned", acquired))
         else:
-            rows.append(_record("VM detection", "Detected", "systemd-detect-virt --vm",
-                                f"Reported virtual machine technology: {technology}", acquired))
+            rows.append(_record("VM detection", "Detected" if not err else "Detected (diagnostics)",
+                                "systemd-detect-virt --vm",
+                                f"Reported virtual machine technology: {technology}" +
+                                (f"; Command diagnostic: {err}" if err else ""), acquired))
     elif not err and output.strip().lower() == "none":
         rows.append(_record("VM detection", "Not detected", "systemd-detect-virt --vm",
                             "No recognised VM detected by this tool; does not establish physical hardware", acquired))
@@ -588,3 +681,22 @@ def guest_environment():
         rows.append(_record("CPU hypervisor flag", cpu_state, "/proc/cpuinfo",
                             "Flag information unavailable", acquired))
     return rows
+
+
+def export_provenance(view, record, view_state):
+    """Mandatory provenance/quality fields for any export, independent of column visibility."""
+    data = {"source_view": view, "acquired": record.get("acquired", ""),
+            "acquisition_state": view_state, "acquisition_notes": record.get("_notes", "")}
+    if view == "Virtual Machines":
+        data.update(connection_uri=record.get("connection", ""), domain_uuid=record.get("uuid", ""),
+                    domain_acquisition=("Complete" if record.get("_essential_complete") else "Partial"),
+                    configuration_source=record.get("config_kind", ""),
+                    xml_acquisition=record.get("_xml_status", ""),
+                    snapshot_acquisition=record.get("_snapshot_status", ""),
+                    device_limits="; ".join(record.get("_device_limit_notes") or []))
+    elif view == "Connections":
+        data.update(connection_uri=record.get("connection", ""),
+                    connection_completeness=record.get("_completeness", ""))
+    elif view in ("Host Capabilities", "Guest Environment"):
+        data["observation_source"] = record.get("source", "")
+    return data
