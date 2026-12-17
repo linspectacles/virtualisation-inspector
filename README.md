@@ -9,16 +9,16 @@ Current release: **0.0.5**
 Repository: <https://github.com/linspectacles/virtualisation-inspector>
 
 <p align="center">
-  <a href="https://github.com/brunonlinespace/brunonlinespace/blob/main/linspectacles/virtualisation-inspector.png">
+  <a href="https://github.com/linspectacles/linspectacles/blob/main/screenshots/applets/virtualisation-inspector.png">
     <img
-      src="https://raw.githubusercontent.com/brunonlinespace/brunonlinespace/main/linspectacles/virtualisation-inspector.png"
+      src="https://raw.githubusercontent.com/linspectacles/linspectacles/main/screenshots/applets/virtualisation-inspector.png"
       alt="Virtualisation Inspector screenshot"
       width="900"
     >
   </a>
 </p>
 
-## What Virtualisation Inspector is
+## Overview
 
 Virtualisation Inspector answers a focused question: **what virtualisation support does this Linux system expose, which local libvirt-managed VMs can the current user inspect, and what evidence identifies the current system as a guest?**
 
@@ -31,7 +31,7 @@ Its four inventories are independent. It distinguishes reported facts from unava
 - **Virtual Machines** — libvirt-managed domains with UUID, reported state, configured CPU/memory, persistence, autostart and source connection. Reported runtime state and XML configuration are labelled separately.
 - **Guest Environment** — current-system VM detection, readable DMI identity and the CPU hypervisor flag as supporting evidence.
 - **Devices...** — cached disk, network-interface, passthrough/other-device and snapshot information for the selected VM; opening it does not contact libvirt.
-- Explicit **Scan / Scan Again** for non-automatic inventories; search, sorting, persistent column visibility and synchronized Metadata Details.
+- Explicit **Scan / Scan Again** for non-automatic inventories; search, sorting, persistent column visibility and synchronised Metadata Details.
 - Selectable inventory fields with mandatory acquisition/source provenance in Plain Text, CSV, JSON and Markdown exports.
 
 ## Data sources and acquisition
@@ -46,7 +46,7 @@ Libvirt access depends on the host's local authentication and socket policy. An 
 
 ## Interface
 
-The applet follows the LinSpectacles inventory and **Metadata Details** pattern: the main table shows the acquired records, while selection, filtering and sorting keep the details pane synchronized with the visible inventory.
+The applet follows the LinSpectacles inventory and **Metadata Details** pattern: the main table shows the acquired records, while selection, filtering and sorting keep the details pane synchronised with the visible inventory.
 
 The **View** selector is on the upper-right action row, followed by **Devices...** where applicable, the acquisition action (**Refresh List** for Host Capabilities or **Scan / Scan Again** elsewhere) and **Options...**. The Search row contains the search control, not the View selector.
 
@@ -75,6 +75,8 @@ VirtualBox, unmanaged QEMU processes, remote libvirt connections, guest-agent qu
 
 The supplied source runs on Linux with Python 3 and PyQt6. Local libvirt/QEMU VM inspection additionally needs the optional `virsh` client and an appropriately authorised local connection. Python libvirt bindings are not required.
 
+The standalone launcher imports the `linspectacles_virtualisation_inspector` package. If your extracted source folder has a different name (for example, `virtualisation-inspector-main` after downloading from GitHub), rename it to `linspectacles_virtualisation_inspector` first. Run the following commands from its parent directory:
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
@@ -82,7 +84,7 @@ python -m pip install PyQt6
 python3 linspectacles_virtualisation_inspector/standalone.py
 ```
 
-A missing tool or inaccessible data source is reported rather than silently replaced with inferred results. No RPM installation instructions are included in this README.
+A missing tool or inaccessible data source is reported rather than silently replaced with inferred results. 
 
 ## LinSpectacles Hub
 
@@ -96,13 +98,13 @@ To install a user applet, open **Configuration... → Applets** in the Hub and a
 linspectacles_virtualisation_inspector/
 ├── __init__.py
 ├── applet.json
-├── standalone.py
-├── README.md
 ├── LICENSE
+├── README.md
+├── standalone.py
 └── virtualisation_inspector/
     ├── __init__.py
-    ├── applet.py
     ├── _support.py
+    ├── applet.py
     ├── collector.py
     └── icon.png
 ```
@@ -111,7 +113,9 @@ linspectacles_virtualisation_inspector/
 
 ## Configuration
 
-The implemented `QSettings("brunonlinespace", "Virtualisation Inspector")` settings retain layout and per-view column preferences. They do not modify VM configuration or store hypervisor credentials.
+The implemented `QSettings("brunonlinespace", "Virtualisation Inspector")` settings retain per-view hidden-column preferences and Metadata Details visibility and layout.
+
+They do not modify VM configuration or store hypervisor credentials.
 
 ## Scope
 
@@ -125,6 +129,7 @@ GNU General Public License v3.0 or later. See [`LICENSE`](LICENSE).
 
 - LinSpectacles organisation: <https://github.com/linspectacles/>
 - LinSpectacles Hub: <https://github.com/linspectacles/linspectacles-hub>
+- LinSpectacles Fedora COPR: <https://copr.fedorainfracloud.org/coprs/brunonlinespace/linspectacles/>
 - Repository: <https://github.com/linspectacles/virtualisation-inspector>
 - Issues: <https://github.com/linspectacles/virtualisation-inspector/issues>
 
